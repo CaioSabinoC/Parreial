@@ -1,5 +1,6 @@
 const Leitura = require('../models/Leitura');
 const config = require('../config/env');
+const { soloRawDoCanal } = require('../services/calibracaoService');
 
 // Limites de sanidade: valores fora disso são descartados (ex.: leitura inválida do DHT11)
 const LIMITES = {
@@ -39,11 +40,17 @@ function interpretarMensagem(payload, opcoes = {}) {
   for (const [nome, numeroField] of Object.entries(campos)) {
     let valor = paraNumero(dados[`field${numeroField}`]);
     if (valor === undefined) continue;
-    if (nome === 'umidadeSolo') valor = converterSolo(valor, soloRaw);
+    if (nome === 'umidadeSolo') {
+      // Guarda sempre o valor bruto: assim dá para calibrar (ou recalibrar) o sensor depois
+      leitura.umidadeSoloBruta = valor;
+      valor = converterSolo(valor, soloRaw);
+    }
 
     const [min, max] = LIMITES[nome];
     if (valor < min || valor > max) {
-      console.warn(`[mqtt] ${nome} fora do intervalo (${valor}); valor descartado`);
+      console.warn(nome === 'umidadeSolo' && soloRaw?.seco == null
+        ? `[mqtt] umidadeSolo ${valor} parece valor bruto e o sensor não está calibrado; guardado só o valor bruto`
+        : `[mqtt] ${nome} fora do intervalo (${valor}); valor descartado`);
       continue;
     }
     leitura[nome] = Number(valor.toFixed(2));
@@ -57,8 +64,14 @@ function interpretarMensagem(payload, opcoes = {}) {
   return leitura;
 }
 
+// Canal de uma mensagem (para buscar a calibração do dispositivo antes de interpretar)
+function canalDaMensagem(payload) {
+  try { return String(JSON.parse(payload.toString()).channel_id ?? config.mqtt.channelId ?? ''); } catch { return ''; }
+}
+
 async function tratarMensagem(topic, payload) {
-  const leitura = interpretarMensagem(payload);
+  const soloRaw = await soloRawDoCanal(canalDaMensagem(payload));
+  const leitura = interpretarMensagem(payload, { soloRaw });
   if (!leitura) {
     console.warn('[mqtt] mensagem ignorada:', payload.toString().slice(0, 200));
     return;
@@ -69,4 +82,4 @@ async function tratarMensagem(topic, payload) {
   await Leitura.updateOne({ canalId, lidoEm }, { $setOnInsert: medidas }, { upsert: true });
 }
 
-module.exports = { interpretarMensagem, tratarMensagem };
+module.exports = { interpretarMensagem, tratarMensagem, canalDaMensagem };

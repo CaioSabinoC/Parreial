@@ -1,6 +1,6 @@
 const Safra = require('../models/Safra');
 const Previsao = require('../models/Previsao');
-const Dispositivo = require('../models/Dispositivo');
+const { temAcessoAoCanal } = require('../services/acessoService');
 const previsaoService = require('../services/previsaoService');
 const { bloquear } = require('../middlewares/dono');
 
@@ -8,8 +8,8 @@ exports.criar = async (req, res, next) => {
   try {
     // Só campos permitidos; donoId vem do token (o corpo não pode definir dono nem status)
     const { nome, variedade, grausDiaColheita, areaHa, dataPoda, produtividadeBaseKgHa, canalId } = req.body;
-    // Não dá para ligar a safra ao canal de outro usuário
-    if (canalId && !(await Dispositivo.exists({ canalId: String(canalId), donoId: req.usuario.id }))) {
+    // Não dá para ligar a safra a um sensor ao qual o usuário não tem acesso
+    if (canalId && !(await temAcessoAoCanal(req.usuario.id, canalId))) {
       return bloquear(req, res, 'canal', canalId);
     }
     const safra = await Safra.create({
@@ -90,4 +90,28 @@ exports.painel = async (req, res, next) => {
     }));
     res.json(itens);
   } catch (err) { next(err); }
+};
+
+// Edita a safra, inclusive o sensor ligado a ela. Vários safras podem usar o mesmo sensor.
+// canalId vazio/null = usar todos os sensores do usuário. donoId e status nunca mudam por aqui.
+exports.editar = async (req, res, next) => {
+  try {
+    const campos = ['nome', 'variedade', 'areaHa', 'dataPoda', 'produtividadeBaseKgHa', 'grausDiaColheita'];
+    for (const c of campos) if (req.body[c] !== undefined) req.safra[c] = req.body[c];
+    if (req.body.canalId !== undefined) {
+      const canalId = req.body.canalId;
+      if (canalId === null || canalId === '') {
+        req.safra.canalId = undefined;
+      } else {
+        if (typeof canalId !== 'string' || !(await temAcessoAoCanal(req.usuario.id, canalId))) {
+          return bloquear(req, res, 'canal', canalId);
+        }
+        req.safra.canalId = canalId;
+      }
+    }
+    res.json(await req.safra.save());
+  } catch (err) {
+    if (err.name === 'ValidationError') err.status = 400;
+    next(err);
+  }
 };

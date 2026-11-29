@@ -1,7 +1,7 @@
 const Safra = require('../models/Safra');
 const Leitura = require('../models/Leitura');
 const Previsao = require('../models/Previsao');
-const Dispositivo = require('../models/Dispositivo');
+const { canaisDoUsuario } = require('./acessoService');
 const P = require('../config/parametrosVideira');
 
 const MS_DIA = 24 * 60 * 60 * 1000;
@@ -71,10 +71,10 @@ async function calcularPrevisao(safraId, donoId, { persistir = false } = {}) {
   }
 
   const agora = new Date();
-  // Safra sem canal usa só os canais do próprio dono (nunca leituras de outros usuários)
-  const canais = safra.canalId
-    ? [safra.canalId]
-    : (await Dispositivo.find({ donoId }).select('canalId').lean()).map((d) => d.canalId);
+  // Só entram canais que o usuário AINDA pode acessar (um sensor pode ter deixado de ser compartilhado com ele).
+  // Safra sem canal usa todos os canais dele; nunca leituras de outros usuários.
+  const acessiveis = await canaisDoUsuario(donoId);
+  const canais = safra.canalId ? acessiveis.filter((c) => c === safra.canalId) : acessiveis;
   const dias = await agregarPorDia(safra.dataPoda, agora, canais);
   if (!dias.length) throw erro(422, 'Ainda não há leituras no período desta safra');
 
