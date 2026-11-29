@@ -48,7 +48,7 @@ async function resumo(periodo, canais) {
 async function ultimasPorCanal(canais) {
   // Uma consulta por canal, aproveitando o índice { canalId, lidoEm } (um $sort global estouraria a memória com histórico grande)
   const linhas = await Promise.all(canais.map((canalId) =>
-    Leitura.findOne({ canalId }).sort({ lidoEm: -1 }).select('canalId lidoEm temperatura umidadeAr umidadeSolo -_id').lean()
+    Leitura.findOne({ canalId }).sort({ lidoEm: -1 }).select('canalId lidoEm temperatura umidadeAr umidadeSolo umidadeSoloBruta -_id').lean()
   ));
   return linhas.filter(Boolean);
 }

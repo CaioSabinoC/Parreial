@@ -4,6 +4,7 @@ const leituraSchema = new mongoose.Schema({
   temperatura: Number,   // °C (DHT11)
   umidadeAr: Number,     // % (DHT11)
   umidadeSolo: Number,   // % (sensor de solo, já calibrado)
+  umidadeSoloBruta: Number, // valor bruto do ADC, guardado para poder calibrar/recalcular depois
   canalId: String,
   lidoEm: { type: Date, required: true },
 });

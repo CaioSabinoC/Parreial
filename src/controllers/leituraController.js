@@ -35,7 +35,7 @@ exports.ultimas = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-// Série agregada para gráficos. bucket=hora (padrão) ou dia. Janela máxima de 90 dias.
+// Série agregada para gráficos. bucket=hora (padrão) ou dia. Período livre de até 366 dias.
 exports.serie = async (req, res, next) => {
   try {
     const fim = req.query.fim ? new Date(req.query.fim) : new Date();
@@ -43,8 +43,10 @@ exports.serie = async (req, res, next) => {
     if (Number.isNaN(inicio.getTime()) || Number.isNaN(fim.getTime())) {
       return res.status(400).json({ erro: 'Datas inválidas. Use AAAA-MM-DD ou ISO 8601' });
     }
-    if (fim - inicio > 90 * MS_DIA) return res.status(400).json({ erro: 'Período máximo: 90 dias' });
-    const bucket = req.query.bucket === 'dia' ? 'dia' : 'hora';
+    if (inicio > fim) return res.status(400).json({ erro: 'A data inicial é depois da final' });
+    if (fim - inicio > 366 * MS_DIA) return res.status(400).json({ erro: 'Período máximo: 366 dias' });
+    // Por hora só até 31 dias (no máximo ~750 pontos); períodos maiores saem agrupados por dia
+    const bucket = req.query.bucket === 'dia' || fim - inicio > 31 * MS_DIA ? 'dia' : 'hora';
     res.json(await leituraService.serie({ inicio, fim, canais: req.canais, bucket }));
   } catch (err) { next(err); }
 };

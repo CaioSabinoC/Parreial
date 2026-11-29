@@ -72,6 +72,10 @@ ESP32
 - Endpoint de monitoramento da API, MongoDB e MQTT.
 - Endpoints do painel: `GET /leituras/ultimas` (última leitura por sensor), `GET /leituras/serie` (médias por hora ou dia, até 90 dias) e `GET /safras/painel` (safras com previsão, sem gravar histórico).
 - Todas as rotas respondem também com o prefixo `/api` (ex.: `/api/safras`).
+- **Sensor compartilhado:** o proprietário libera o sensor para outros usuários pelo e-mail (`POST /dispositivos/:id/membros`) e remove o acesso (`DELETE /dispositivos/:id/membros/:usuarioId`). O membro vê as leituras, calibra e liga as próprias safras ao sensor, mas não gerencia o acesso e pode sair (`DELETE .../membros/eu`). Várias safras, de usuários diferentes, podem usar o mesmo sensor.
+- **Calibração do sensor de solo por dispositivo:** o servidor guarda o valor bruto de cada leitura (`umidadeSoloBruta`). `POST /dispositivos/:id/calibracao/capturar` grava o ponto seco ou molhado a partir da média das últimas leituras; `PUT /dispositivos/:id/calibracao` informa os dois valores (com `recalcular: true` reaplica às leituras antigas); `DELETE` volta ao padrão do `.env`.
+- Edição de safra, inclusive trocar o sensor: `PATCH /safras/:id`.
+- Relatórios com período livre: `GET /leituras/serie?inicio=&fim=` aceita até 366 dias (por hora até 31 dias, por dia acima disso).
 
 ## Estrutura do projeto
 

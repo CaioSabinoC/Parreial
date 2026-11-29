@@ -1,6 +1,7 @@
 const Safra = require('../models/Safra');
 const Dispositivo = require('../models/Dispositivo');
 const log = require('../seguranca/log');
+const { filtroAcesso, canaisDoUsuario } = require('../services/acessoService');
 
 // Tentativa de acessar recurso de outro usuário: responde 404 (não revela que existe) e registra
 function bloquear(req, res, recurso, id) {
@@ -19,21 +20,31 @@ async function safraDoDono(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// Dono OU membro: pode ver, editar, calibrar e usar o sensor
 async function dispositivoDoDono(req, res, next) {
   try {
-    const dispositivo = await Dispositivo.findOne({ _id: req.params.id, donoId: req.usuario.id });
+    const dispositivo = await Dispositivo.findOne({ _id: req.params.id, ...filtroAcesso(req.usuario.id) });
     if (!dispositivo) return bloquear(req, res, 'dispositivo', req.params.id);
     req.dispositivo = dispositivo;
+    req.ehProprietario = String(dispositivo.donoId) === String(req.usuario.id);
     next();
   } catch (err) { next(err); }
+}
+
+// Só o proprietário: compartilhar e remover membros de outros usuários
+function soProprietario(req, res, next) {
+  if (!req.ehProprietario) {
+    log.registrar('ACESSO_NEGADO_NAO_PROPRIETARIO', { usuario: req.usuario.id, dispositivo: String(req.dispositivo._id), rota: `${req.method} ${req.originalUrl.split('?')[0]}` });
+    return res.status(403).json({ erro: 'Só o proprietário do sensor pode fazer isso' });
+  }
+  next();
 }
 
 // Leituras são ligadas ao canal. O usuário só enxerga canais dos seus dispositivos.
 // Se pedir um canalId que não é dele, 404; se não pedir, vale a lista dele.
 async function canaisPermitidos(req, res, next) {
   try {
-    const dispositivos = await Dispositivo.find({ donoId: req.usuario.id }).select('canalId').lean();
-    const meus = dispositivos.map((d) => d.canalId);
+    const meus = await canaisDoUsuario(req.usuario.id);
     const pedido = req.query.canalId;
 
     if (pedido !== undefined) {
@@ -46,4 +57,4 @@ async function canaisPermitidos(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { safraDoDono, dispositivoDoDono, canaisPermitidos, bloquear };
+module.exports = { safraDoDono, dispositivoDoDono, soProprietario, canaisPermitidos, bloquear };

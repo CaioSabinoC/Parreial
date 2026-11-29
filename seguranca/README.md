@@ -27,6 +27,7 @@ Dois controles aplicados ao back-end do PI (Parreiral, Node/Express/MongoDB):
 - Toda rota da API exige o token de acesso (`autenticar`). O dono vem **do token**, nunca do corpo nem da URL.
 - `safraDoDono` e `dispositivoDoDono` fazem a consulta `findOne({ _id, donoId })`. Se não for dono, responde **404** e registra `IDOR_BLOQUEADO` no log.
 - `canaisPermitidos` limita as leituras aos canais dos dispositivos do usuário (sem filtro = só os dele).
+- **Sensor compartilhado:** "ter acesso" a um sensor = ser o dono **ou** estar em `membros` (definido em um só lugar: `src/services/acessoService.js`). Só o proprietário compartilha ou remove outros usuários (403 para os demais). Ao perder o acesso, o ex-membro deixa de ler o canal e a previsão das safras dele ignora esse canal (a previsão revalida o acesso a cada cálculo).
 - Os serviços também filtram por dono (defesa em profundidade): `calcularPrevisao(safraId, donoId)`.
 - O corpo da requisição não define dono nem status (`donoId` enviado é ignorado).
 

@@ -38,3 +38,17 @@ test('converte valor bruto do solo em % com calibração', () => {
   const seco = interpretarMensagem(JSON.stringify({ field3: '3200' }), { campos, soloRaw });
   assert.strictEqual(seco.umidadeSolo, 0); // limitado a 0..100
 });
+
+test('guarda o valor bruto do solo; sem calibração não vira porcentagem', () => {
+  const calibrado = interpretarMensagem(JSON.stringify({ field3: '2800' }), { campos, soloRaw: { seco: 1600, molhado: 4000 } });
+  assert.strictEqual(calibrado.umidadeSoloBruta, 2800);
+  assert.strictEqual(calibrado.umidadeSolo, 50); // sensor "invertido" (seco < molhado) também funciona
+
+  const sem = interpretarMensagem(JSON.stringify({ field1: '25', field3: '2063' }), { campos, soloRaw: semCalibracao });
+  assert.strictEqual(sem.umidadeSoloBruta, 2063);
+  assert.strictEqual(sem.umidadeSolo, undefined);
+  assert.strictEqual(sem.temperatura, 25);
+
+  // só o bruto também é uma leitura útil (dá para calibrar depois)
+  assert.ok(interpretarMensagem(JSON.stringify({ field3: '2063' }), { campos, soloRaw: semCalibracao }));
+});

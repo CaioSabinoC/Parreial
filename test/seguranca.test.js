@@ -312,11 +312,11 @@ test('Painel: /leituras/serie agrega por hora e por dia (média por intervalo)',
   assert.strictEqual(dia.corpo[0].n, 3);
 });
 
-test('Painel: /leituras/serie respeita dono, datas e limite de 90 dias', async () => {
+test('Painel: /leituras/serie respeita dono, datas e limite de 366 dias', async () => {
   assert.strictEqual((await chamar('GET', '/leituras/serie?canalId=canal-A', undefined, ctx.b.token)).status, 404);
   assert.deepStrictEqual((await chamar('GET', '/leituras/serie', undefined, ctx.b.token)).corpo, []);
   assert.strictEqual((await chamar('GET', '/leituras/serie?inicio=abc', undefined, ctx.a.token)).status, 400);
-  assert.strictEqual((await chamar('GET', '/leituras/serie?inicio=2026-01-01&fim=2026-12-31', undefined, ctx.a.token)).status, 400);
+  assert.strictEqual((await chamar('GET', '/leituras/serie?inicio=2025-01-01&fim=2026-12-31', undefined, ctx.a.token)).status, 400);
 });
 
 test('Painel: /safras/painel traz só safras do usuário, com previsão (ou o motivo) e sem gravar histórico', async () => {
@@ -332,4 +332,159 @@ test('Painel: /safras/painel traz só safras do usuário, com previsão (ou o mo
   assert.ok(b.corpo.every((s) => s._id !== ctx.sA));
   assert.ok(b.corpo.every((s) => s.previsao === null && typeof s.previsaoErro === 'string'));
   assert.strictEqual(await Previsao.countDocuments(), antes);
+});
+
+// ============== Sensor compartilhado entre usuários ==============
+test('Compartilhar: só o proprietário compartilha; e-mail inválido, inexistente e injeção são recusados', async () => {
+  ctx.c = await novoUsuario('c@teste.com');
+  // B ainda não tem acesso: não consegue nem tentar compartilhar o sensor de A
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/membros`, { email: 'c@teste.com' }, ctx.b.token)).status, 404);
+
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/membros`, { email: 'nao-e-email' }, ctx.a.token)).status, 400);
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/membros`, { email: { $ne: null } }, ctx.a.token)).status, 400);
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/membros`, { email: 'ninguem@teste.com' }, ctx.a.token)).status, 404);
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/membros`, { email: 'a@teste.com' }, ctx.a.token)).status, 409); // o próprio dono
+});
+
+test('Compartilhar: o membro passa a ver e usar o sensor, mas não gerencia quem tem acesso', async () => {
+  const r = await chamar('POST', `/dispositivos/${ctx.dA}/membros`, { email: 'B@Teste.com' }, ctx.a.token);
+  assert.strictEqual(r.status, 201);
+  assert.deepStrictEqual(r.corpo.membros.map((m) => m.email), ['b@teste.com']);
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/membros`, { email: 'b@teste.com' }, ctx.a.token)).status, 409);
+
+  const lista = await chamar('GET', '/dispositivos', undefined, ctx.b.token);
+  const meu = lista.corpo.find((d) => d._id === ctx.dA);
+  assert.ok(meu);
+  assert.strictEqual(meu.papel, 'membro');
+  assert.deepStrictEqual(meu.membros, []); // o membro não vê a lista de membros
+  assert.strictEqual(meu.proprietario.email, 'a@teste.com');
+  assert.strictEqual(lista.corpo.find((d) => d._id === ctx.dB).papel, 'proprietario');
+
+  assert.strictEqual((await chamar('GET', '/leituras?canalId=canal-A', undefined, ctx.b.token)).status, 200);
+  assert.strictEqual((await chamar('GET', '/leituras/ultimas', undefined, ctx.b.token)).corpo.some((l) => l.canalId === 'canal-A'), true);
+  assert.strictEqual((await chamar('PATCH', `/dispositivos/${ctx.dA}`, { nome: 'Sensor A (editado por B)' }, ctx.b.token)).status, 200);
+
+  // membro não compartilha nem remove os outros
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/membros`, { email: 'c@teste.com' }, ctx.b.token)).status, 403);
+  assert.strictEqual((await chamar('DELETE', `/dispositivos/${ctx.dA}/membros/000000000000000000000001`, undefined, ctx.b.token)).status, 403);
+  // quem nunca teve acesso continua sem ver nada
+  assert.strictEqual((await chamar('GET', `/dispositivos/${ctx.dA}`, undefined, ctx.c.token)).status, 404);
+  assert.strictEqual((await chamar('GET', '/leituras?canalId=canal-A', undefined, ctx.c.token)).status, 404);
+});
+
+test('Compartilhar: várias safras (de usuários diferentes) usam o mesmo sensor', async () => {
+  const sB = await chamar('POST', '/safras', { nome: 'Safra de B no sensor de A', variedade: 'Malbec', areaHa: 1, dataPoda: '2026-09-01', produtividadeBaseKgHa: 8000, canalId: 'canal-A' }, ctx.b.token);
+  assert.strictEqual(sB.status, 201);
+  ctx.sBcomA = sB.corpo._id;
+  const outra = await chamar('POST', '/safras', { nome: 'Segunda safra de A no mesmo sensor', variedade: 'Syrah', areaHa: 1, dataPoda: '2026-09-01', produtividadeBaseKgHa: 8000, canalId: 'canal-A' }, ctx.a.token);
+  assert.strictEqual(outra.status, 201);
+  assert.strictEqual((await chamar('GET', `/safras/${ctx.sBcomA}/previsao`, undefined, ctx.b.token)).status, 200);
+  // C não consegue ligar uma safra ao sensor
+  assert.strictEqual((await chamar('POST', '/safras', { nome: 'x', variedade: 'x', areaHa: 1, dataPoda: '2026-09-01', produtividadeBaseKgHa: 1, canalId: 'canal-A' }, ctx.c.token)).status, 404);
+});
+
+test('Compartilhar: ao remover o acesso, o ex-membro perde leituras e previsão (sem vazar dados)', async () => {
+  const idB = (await chamar('GET', `/dispositivos/${ctx.dA}`, undefined, ctx.a.token)).corpo.membros[0]._id;
+  assert.strictEqual((await chamar('DELETE', `/dispositivos/${ctx.dA}/membros/${idB}`, undefined, ctx.a.token)).status, 200);
+
+  assert.strictEqual((await chamar('GET', `/dispositivos/${ctx.dA}`, undefined, ctx.b.token)).status, 404);
+  assert.strictEqual((await chamar('GET', '/leituras?canalId=canal-A', undefined, ctx.b.token)).status, 404);
+  // a safra de B ainda aponta para canal-A, mas a previsão não pode usar leituras que ele já não acessa
+  assert.strictEqual((await chamar('GET', `/safras/${ctx.sBcomA}/previsao`, undefined, ctx.b.token)).status, 422);
+  const painel = await chamar('GET', '/safras/painel', undefined, ctx.b.token);
+  assert.strictEqual(painel.corpo.find((s) => s._id === ctx.sBcomA).previsao, null);
+});
+
+test('Compartilhar: o membro pode sair sozinho (DELETE .../membros/eu)', async () => {
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/membros`, { email: 'c@teste.com' }, ctx.a.token)).status, 201);
+  assert.strictEqual((await chamar('GET', `/dispositivos/${ctx.dA}`, undefined, ctx.c.token)).status, 200);
+  assert.strictEqual((await chamar('DELETE', `/dispositivos/${ctx.dA}/membros/eu`, undefined, ctx.c.token)).status, 200);
+  assert.strictEqual((await chamar('GET', `/dispositivos/${ctx.dA}`, undefined, ctx.c.token)).status, 404);
+});
+
+// ============== Editar safra / trocar o sensor ==============
+test('Safra: PATCH troca o sensor só para sensores do próprio usuário e ignora dono/status', async () => {
+  assert.strictEqual((await chamar('PATCH', `/safras/${ctx.sA}`, { nome: 'invadida' }, ctx.b.token)).status, 404);
+  assert.strictEqual((await chamar('PATCH', `/safras/${ctx.sA}`, { canalId: 'canal-B' }, ctx.a.token)).status, 404); // sensor de B
+  const ok = await chamar('PATCH', `/safras/${ctx.sA}`, { nome: 'Safra A renomeada', donoId: ctx.sB, status: 'encerrada' }, ctx.a.token);
+  assert.strictEqual(ok.status, 200);
+  assert.strictEqual(ok.corpo.nome, 'Safra A renomeada');
+  assert.strictEqual(ok.corpo.status, 'ativa');
+  assert.notStrictEqual(String(ok.corpo.donoId), String((await Safra.findById(ctx.sB).lean()).donoId));
+  const semCanal = await chamar('PATCH', `/safras/${ctx.sA}`, { canalId: '' }, ctx.a.token);
+  assert.strictEqual(semCanal.corpo.canalId, undefined);
+  assert.strictEqual((await chamar('PATCH', `/safras/${ctx.sA}`, { canalId: 'canal-A' }, ctx.a.token)).corpo.canalId, 'canal-A');
+  assert.strictEqual((await chamar('PATCH', `/safras/${ctx.sA}`, { areaHa: -5 }, ctx.a.token)).status, 400);
+});
+
+// ============== Calibração do sensor de solo ==============
+test('Calibração: capturar seco/molhado a partir das leituras brutas e converter em %', async () => {
+  const agora = Date.now();
+  await Leitura.deleteMany({ canalId: 'canal-A' });
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/calibracao/capturar`, { ponto: 'seco' }, ctx.a.token)).status, 422); // sem leituras brutas
+  assert.strictEqual((await chamar('POST', `/dispositivos/${ctx.dA}/calibracao/capturar`, { ponto: 'meio' }, ctx.a.token)).status, 400);
+
+  await Leitura.insertMany([1600, 1604, 1596].map((b, i) => ({ umidadeSoloBruta: b, canalId: 'canal-A', lidoEm: new Date(agora - (i + 1) * 60 * 1000) })));
+  const seco = await chamar('POST', `/dispositivos/${ctx.dA}/calibracao/capturar`, { ponto: 'seco' }, ctx.a.token);
+  assert.strictEqual(seco.status, 200);
+  assert.strictEqual(seco.corpo.calibracao.seco, 1600);
+  assert.strictEqual(seco.corpo.amostra.amostras, 3);
+
+  await Leitura.deleteMany({ canalId: 'canal-A' });
+  await Leitura.insertMany([4000, 4000].map((b, i) => ({ umidadeSoloBruta: b, canalId: 'canal-A', lidoEm: new Date(agora - (i + 1) * 60 * 1000) })));
+  const molhado = await chamar('POST', `/dispositivos/${ctx.dA}/calibracao/capturar`, { ponto: 'molhado' }, ctx.a.token);
+  assert.strictEqual(molhado.corpo.calibracao.molhado, 4000);
+  assert.strictEqual(molhado.corpo.calibracao.seco, 1600); // o outro ponto continua
+
+  // o handler MQTT passa a usar a calibração DESTE dispositivo
+  const { tratarMensagem } = require('../src/mqtt/handler');
+  const quando = new Date(agora - 5000).toISOString();
+  await tratarMensagem('t', Buffer.from(JSON.stringify({ channel_id: 'canal-A', created_at: quando, field3: '2800' })));
+  const gravada = await Leitura.findOne({ canalId: 'canal-A', lidoEm: new Date(quando) }).lean();
+  assert.strictEqual(gravada.umidadeSolo, 50);
+  assert.strictEqual(gravada.umidadeSoloBruta, 2800);
+});
+
+test('Calibração: valores inválidos, recálculo do histórico e quem não tem acesso', async () => {
+  const url = `/dispositivos/${ctx.dA}/calibracao`;
+  assert.strictEqual((await chamar('PUT', url, { seco: 1000, molhado: 1000 }, ctx.a.token)).status, 400);
+  assert.strictEqual((await chamar('PUT', url, { seco: '1000', molhado: 2000 }, ctx.a.token)).status, 400);
+  assert.strictEqual((await chamar('PUT', url, { seco: -1, molhado: 2000 }, ctx.a.token)).status, 400);
+  assert.strictEqual((await chamar('PUT', url, { seco: 1600, molhado: 4000 }, ctx.b.token)).status, 404); // B já não tem acesso
+  assert.strictEqual((await chamar('PUT', url, { seco: 1600, molhado: 4000 }, ctx.c.token)).status, 404);
+
+  await Leitura.deleteMany({ canalId: 'canal-A' });
+  await Leitura.insertMany([
+    { umidadeSoloBruta: 2800, umidadeSolo: 1, canalId: 'canal-A', lidoEm: new Date('2026-01-01T10:00:00Z') },
+    { umidadeSoloBruta: 1000, umidadeSolo: 1, canalId: 'canal-A', lidoEm: new Date('2026-01-01T11:00:00Z') },
+    { umidadeSolo: 33, canalId: 'canal-A', lidoEm: new Date('2026-01-01T12:00:00Z') }, // legado, sem bruto: não é alterada
+  ]);
+  const r = await chamar('PUT', url, { seco: 1600, molhado: 4000, recalcular: true }, ctx.a.token);
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.corpo.recalculadas, 2);
+  const linhas = await Leitura.find({ canalId: 'canal-A' }).sort({ lidoEm: 1 }).lean();
+  assert.deepStrictEqual(linhas.map((l) => l.umidadeSolo), [50, 0, 33]);
+
+  assert.strictEqual((await chamar('DELETE', url, undefined, ctx.a.token)).status, 200);
+  assert.strictEqual((await chamar('POST', `${url}/recalcular`, undefined, ctx.a.token)).status, 409); // sem calibração
+  assert.strictEqual((await chamar('GET', `/dispositivos/${ctx.dA}`, undefined, ctx.a.token)).corpo.calibracao, undefined);
+});
+
+// ============== Relatórios com período livre ==============
+test('Série: período livre até 366 dias; acima de 31 dias agrupa por dia; datas trocadas dão 400', async () => {
+  await Leitura.deleteMany({ canalId: 'canal-A' });
+  await Leitura.insertMany([
+    { temperatura: 20, canalId: 'canal-A', lidoEm: new Date('2026-06-10T15:05:00Z') },
+    { temperatura: 30, canalId: 'canal-A', lidoEm: new Date('2026-06-10T18:05:00Z') },
+  ]);
+  const q = (ini, fim, extra = '') => `/leituras/serie?canalId=canal-A&inicio=${ini}&fim=${fim}${extra}`;
+  const longo = await chamar('GET', q('2026-05-01', '2026-06-30', '&bucket=hora'), undefined, ctx.a.token);
+  assert.strictEqual(longo.status, 200);
+  assert.strictEqual(longo.corpo.length, 1); // pediu por hora, mas 60 dias sai por dia
+  assert.strictEqual(longo.corpo[0].temperatura, 25);
+  const curto = await chamar('GET', q('2026-06-10', '2026-06-11', '&bucket=hora'), undefined, ctx.a.token);
+  assert.strictEqual(curto.corpo.length, 2);
+  assert.strictEqual((await chamar('GET', q('2026-06-30', '2026-05-01'), undefined, ctx.a.token)).status, 400);
+  assert.strictEqual((await chamar('GET', q('2024-01-01', '2026-06-30'), undefined, ctx.a.token)).status, 400);
+  assert.strictEqual((await chamar('GET', q('2025-06-30', '2026-06-30'), undefined, ctx.a.token)).status, 200);
 });
