@@ -47,7 +47,8 @@ async function recalcularHistorico(canalId, { seco, molhado }) {
   const pct = { $divide: [{ $multiply: [100, { $subtract: [seco, '$umidadeSoloBruta'] }] }, seco - molhado] };
   const r = await Leitura.updateMany(
     { canalId: String(canalId), umidadeSoloBruta: { $ne: null } },
-    [{ $set: { umidadeSolo: { $round: [{ $min: [100, { $max: [0, pct] }] }, 2] } } }]
+    [{ $set: { umidadeSolo: { $round: [{ $min: [100, { $max: [0, pct] }] }, 2] } } }],
+    { updatePipeline: true } // Mongoose 9 exige esta opção para update com pipeline
   );
   return r.modifiedCount;
 }

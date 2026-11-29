@@ -312,11 +312,11 @@ test('Painel: /leituras/serie agrega por hora e por dia (média por intervalo)',
   assert.strictEqual(dia.corpo[0].n, 3);
 });
 
-test('Painel: /leituras/serie respeita dono, datas e limite de 90 dias', async () => {
+test('Painel: /leituras/serie respeita dono, datas e limite de 366 dias', async () => {
   assert.strictEqual((await chamar('GET', '/leituras/serie?canalId=canal-A', undefined, ctx.b.token)).status, 404);
   assert.deepStrictEqual((await chamar('GET', '/leituras/serie', undefined, ctx.b.token)).corpo, []);
   assert.strictEqual((await chamar('GET', '/leituras/serie?inicio=abc', undefined, ctx.a.token)).status, 400);
-  assert.strictEqual((await chamar('GET', '/leituras/serie?inicio=2026-01-01&fim=2026-12-31', undefined, ctx.a.token)).status, 400);
+  assert.strictEqual((await chamar('GET', '/leituras/serie?inicio=2025-01-01&fim=2026-12-31', undefined, ctx.a.token)).status, 400);
 });
 
 test('Painel: /safras/painel traz só safras do usuário, com previsão (ou o motivo) e sem gravar histórico', async () => {
